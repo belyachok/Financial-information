@@ -21,7 +21,15 @@ from screens.reminders_screen import RemindersScreen
 from screens.charts_screen import ChartsScreen
 from screens.settings_screen import SettingsScreen
 from widgets.vn_assistants import VNAssistantStage
+from widgets.operation_sounds import OperationSoundSequencer
+from kivy.animation import Animation
+from kivy.uix.floatlayout import FloatLayout
+from kivy.uix.image import Image
+from pathlib import Path
+from kivy.core.audio import SoundLoader
 
+VOICE_EXTS = (".mp3", ".wav", ".ogg")
+VOICE_DIRS = ("assets/voic", "assets/voice")
 
 class WalletApp(MDApp):
     def __init__(self, **kw):
@@ -29,6 +37,66 @@ class WalletApp(MDApp):
         self._startup_queue = []
         self._active_prompt = None
         self.vn_settings = VNSettingsStore()
+        self.op_sounds = OperationSoundSequencer(
+                    music_dir="assets/music",
+                    assets_dir="assets",
+                    on_win_image=self._on_win_image,
+                )
+
+    def _find_rei_voice(self, name: str) -> Path | None:
+            for folder in VOICE_DIRS:
+                base = Path(folder)
+                for ext in VOICE_EXTS:
+                    candidate = base / f"{name}{ext}"
+                    if candidate.exists():
+                        return candidate
+            return None
+
+    def play_rei_voice(self, voice_name: str, volume: float = 1.0):
+            if not voice_name:
+                return None
+            if hasattr(self, "vn_settings") and not bool(self.vn_settings.get("voice_enabled")):
+                return None
+
+            sound_path = self._find_rei_voice(voice_name)
+            if not sound_path:
+                return None
+
+            if hasattr(self, "op_sounds"):
+                return self.op_sounds.play_external_sound(sound_path, volume=volume)
+
+            OperationSoundSequencer.stop_all_sounds()
+            sound = SoundLoader.load(str(sound_path))
+            if sound is not None:
+                sound.volume = max(0.0, min(1.0, volume))
+                sound.play()
+                OperationSoundSequencer._active_sound = sound
+            return sound_path.name
+
+    def _on_win_image(self, image_path: str):
+            # При необходимости можно показать картинку win на экране или в VNAssistantStage
+            pass
+
+    def play_operation_sound(
+        self,
+        amount: float = 0.0,
+        tx_type: str = "expense",
+        balance: float | None = None,
+        volume: float = 1.0,
+    ):
+        if hasattr(self, "op_sounds"):
+            self.op_sounds.play_on_operation(
+                amount=amount,
+                tx_type=tx_type,
+                balance=balance,
+                volume=volume,
+            )
+
+    
+
+    def trigger_win(self, volume: float = 1.0):
+        if hasattr(self, "op_sounds"):
+            self.op_sounds.play_win(volume=volume)
 
     def build(self):
         self.theme_cls.primary_palette = "Indigo"
@@ -109,14 +177,56 @@ class WalletApp(MDApp):
         nav_layout.add_widget(self.nav_drawer)
 
         Clock.schedule_once(lambda *a: self._run_startup_checks(), 0.4)
-        return nav_layout
+
+        self._root_container = FloatLayout()
+        self._root_container.add_widget(nav_layout)
+
+        Clock.schedule_once(lambda *a: self._run_startup_checks(), 0.4)
+        Clock.schedule_once(lambda *a: self.show_win_boot_splash(duration=3.2), 0.05)
+        return self._root_container
+
+    def show_win_boot_splash(self, duration: float = 3.2):
+        win_gif = self.op_sounds.find_win_image() if hasattr(self, "op_sounds") else None
+        gif_path = str(win_gif) if win_gif else "assets/win.gif"
+
+        overlay = FloatLayout(size_hint=(1, 1), opacity=1)
+        gif_widget = Image(
+            source=gif_path,
+            anim_delay=0.05,
+            allow_stretch=True,
+            keep_ratio=False,
+            size_hint=(1, 1),
+            pos_hint={"x": 0, "y": 0},
+        )
+        overlay.add_widget(gif_widget)
+
+        def _dismiss(*_args):
+            if overlay.parent:
+                anim = Animation(opacity=0, duration=0.35)
+                anim.bind(on_complete=lambda *_: self._root_container.remove_widget(overlay) if overlay.parent else None)
+                anim.start(overlay)
+
+        # Позволяет закрыть по тапу, если нужно пропустить раньше
+        overlay.bind(on_touch_down=lambda inst, touch: (_dismiss(), True)[1] if inst.collide_point(*touch.pos) else False)
+
+        self._root_container.add_widget(overlay)
+        self.trigger_win()
+        Clock.schedule_once(_dismiss, duration)
 
     def _on_vn_settings_changed(self, key, value):
         if hasattr(self, "vn_stage"):
             self.vn_stage.apply_settings_now()
 
     def _trigger_rei(self, event_key, **fmt):
-        self.vn_stage.trigger_rei(event_key, **fmt)
+            self.vn_stage.trigger_rei(event_key, **fmt)
+            event_to_voice = {
+                "reminder_today": "rei_1",
+                "calendar_open": "rei_2",
+                "wallet_open": "rei_3",
+            }
+            voice_key = event_to_voice.get(event_key)
+            if voice_key:
+                self.play_rei_voice(voice_key)
 
     def _trigger_alice(self, event_key, **fmt):
         self.vn_stage.trigger_alice(event_key, **fmt)
@@ -157,8 +267,14 @@ class WalletApp(MDApp):
         )
 
         def on_yes(*args):
-            db.confirm_recurring_due(rec, actual_amount=rec["amount"], create_tx=True)
-            self._close_and_next()
+                    db.confirm_recurring_due(rec, actual_amount=rec["amount"], create_tx=True)
+                    _, _, current_balance = db.get_balance("all", "all")
+                    self.play_operation_sound(
+                        amount=rec["amount"],
+                        tx_type=rec.get("type", "expense"),
+                        balance=current_balance,
+                    )
+                    self._close_and_next()
 
         def on_other(*args):
             self._dismiss_active()
@@ -166,6 +282,7 @@ class WalletApp(MDApp):
                 default_amount=rec["amount"],
                 on_confirm=lambda val: (
                     db.confirm_recurring_due(rec, actual_amount=val, create_tx=True),
+                    self.play_operation_sound(),
                     self._close_and_next(),
                 ),
                 on_cancel=self._show_next_startup_prompt,

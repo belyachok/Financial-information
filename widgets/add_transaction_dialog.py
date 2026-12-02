@@ -1,5 +1,6 @@
 from datetime import date
 from kivy.metrics import dp
+from kivymd.app import MDApp
 from kivymd.uix.dialog import MDDialog
 from kivymd.uix.textfield import MDTextField
 from kivymd.uix.boxlayout import MDBoxLayout
@@ -171,26 +172,45 @@ class AddTransactionDialog:
             c.set_active(k == key)
 
     def _save(self, *a):
-        try:
-            amount = float(self.amount_field.text.replace(",", ".").strip())
-            if amount <= 0:
+            try:
+                amount = float(self.amount_field.text.replace(",", ".").strip())
+                if amount <= 0:
+                    return
+            except ValueError:
                 return
-        except ValueError:
-            return
 
-        comment = self.comment_field.text.strip()
-        if self.is_edit:
-            db.update_transaction(
-                self.tx["id"], self.selected_date, amount, self._type, self._bank, comment, self._category
-            )
-        else:
-            db.add_transaction(
-                self.selected_date, amount, self._type, self._bank, comment, self._category
-            )
+            comment = self.comment_field.text.strip()
+            if self.is_edit:
+                db.update_transaction(
+                    self.tx["id"], self.selected_date, amount, self._type, self._bank, comment, self._category
+                )
+            else:
+                        db.add_transaction(
+                            self.selected_date, amount, self._type, self._bank, comment, self._category
+                        )
+                        if self._type in ("income", "expense"):
+                            app = MDApp.get_running_app()
+                            if app and hasattr(app, "play_operation_sound"):
+                                _, _, current_balance = db.get_balance("all", "all")
+                                app.play_operation_sound(
+                                    amount=amount,
+                                    tx_type=self._type,
+                                    balance=current_balance,
+                                )
 
-        self.dialog.dismiss()
-        if self.on_saved:
-            self.on_saved()
+                        if self._type == "income" and self.on_alice_event:
+                            app = MDApp.get_running_app()
+                            if app and hasattr(app, "op_sounds"):
+                                app.op_sounds.enqueue_after_current_sound(
+                                    lambda: self.on_alice_event("expense_added"),
+                                    fallback_delay=1.5,
+                                )
+                            else:
+                                self.on_alice_event("expense_added")
+
+            self.dialog.dismiss()
+            if self.on_saved:
+                self.on_saved()
 
     def _delete(self, *a):
         if self.is_edit:

@@ -8,6 +8,15 @@ from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.image import Image
 from kivymd.uix.card import MDCard
 from kivymd.uix.label import MDLabel
+from kivymd.app import MDApp
+from widgets.operation_sounds import OperationSoundSequencer
+from kivy.core.window import Window
+
+def _debug_touch(win, touch):
+    print("TOUCH:", touch.pos, "children on Window:", [type(c).__name__ for c in win.children])
+    return False  # False — не блокируем событие, даём идти дальше
+
+Window.bind(on_touch_down=_debug_touch)
 
 try:
     from PIL import Image as PilImage
@@ -68,8 +77,8 @@ ALICE_EVENTS = {
     ),
     "expense_added": (
         "gif_shout.gif",
-        "alice_expense_added",
-        "Минус бабки! Гуляем дальше!",
+        "",
+        "",
     ),
 }
 
@@ -292,22 +301,27 @@ class VNSprite(FloatLayout):
         anim.start(self)
 
     def set_image(self, filename):
-        self.stop_gif()
-        raw_path = _resolve_image_path(filename)
-        if raw_path:
-            is_gif = raw_path.lower().endswith(".gif") or "gif_shout" in os.path.basename(raw_path).lower()
-            if is_gif:
-                self._start_pil_gif(raw_path)
+            self.stop_gif()
+            stem = os.path.splitext(os.path.basename(filename))[0].lower()
+            if stem in ("rei_1", "rei_2", "rei_3"):
+                app = MDApp.get_running_app()
+                if app and hasattr(app, "play_rei_voice"):
+                    app.play_rei_voice(stem)
+            raw_path = _resolve_image_path(filename)
+            if raw_path:
+                is_gif = raw_path.lower().endswith(".gif") or "gif_shout" in os.path.basename(raw_path).lower()
+                if is_gif:
+                    self._start_pil_gif(raw_path)
+                else:
+                    path = _prepare_sprite_image(raw_path)
+                    self.img.source = path
+                    self.img.reload()
+                self.img.opacity = 1
+                self.fallback_lbl.opacity = 0
             else:
-                path = _prepare_sprite_image(raw_path)
-                self.img.source = path
-                self.img.reload()
-            self.img.opacity = 1
-            self.fallback_lbl.opacity = 0
-        else:
-            self.img.opacity = 0
-            self.fallback_lbl.text = f"{self.fallback_title}\n({filename})"
-            self.fallback_lbl.opacity = 1
+                self.img.opacity = 0
+                self.fallback_lbl.text = f"{self.fallback_title}\n({filename})"
+                self.fallback_lbl.opacity = 1
 
 
 class VNTextBox(MDCard):
@@ -356,6 +370,20 @@ class VNTextBox(MDCard):
 
 class VNAssistantStage(FloatLayout):
     """Слой визуальной новеллы поверх всех окон и диалогов."""
+
+    def on_touch_down(self, touch):
+        if self.disabled or self.opacity <= 0.01:
+            return False
+        if self._active_sprite is None and self._active_box is None:
+            return False
+        return super().on_touch_down(touch)
+
+    def on_touch_up(self, touch):
+        if self.disabled or self.opacity <= 0.01:
+            return False
+        if self._active_sprite is None and self._active_box is None:
+            return False
+        return super().on_touch_up(touch)
 
     def __init__(self, **kw):
         settings_store = kw.pop("settings_store", None)
@@ -409,8 +437,9 @@ class VNAssistantStage(FloatLayout):
         show_txt = self._is_enabled("text_enabled")
         play_snd = self._is_enabled("voice_enabled")
 
-        if not play_snd and self._sound is not None:
-            self._sound.stop()
+        if not play_snd:
+            OperationSoundSequencer.stop_all_sounds()
+            self._sound = None
 
         if self._active_sprite:
             self._active_sprite.opacity = 1 if show_img else 0
@@ -455,72 +484,74 @@ class VNAssistantStage(FloatLayout):
     def _play_voice(self, voice_stem):
         if not self._is_enabled("voice_enabled") or not voice_stem:
             return
-        if self._sound is not None:
-            self._sound.stop()
-            self._sound.unload()
-            self._sound = None
+
+        OperationSoundSequencer.stop_all_sounds()
+        self._sound = None
 
         for ext in ("ogg", "mp3", "wav"):
-            p = os.path.join(PROJECT_DIR, "assets", "audio", f"{voice_stem}.{ext}")
+            p = os.path.join(PROJECT_DIR, "assets", "voice", f"{voice_stem}.{ext}")
             if os.path.exists(p):
                 snd = SoundLoader.load(p)
                 if snd:
                     self._sound = snd
+                    OperationSoundSequencer._active_sound = snd
                     snd.play()
                 break
 
     def _show_speaker(self, sprite, other_sprite, box, other_box, image_file, voice_stem, text, duration=4.0):
-        show_img = self._is_enabled("images_enabled")
-        show_txt = self._is_enabled("text_enabled")
-        play_snd = self._is_enabled("voice_enabled")
+            show_img = self._is_enabled("images_enabled")
+            show_txt = self._is_enabled("text_enabled") and bool(text)
+            play_snd = self._is_enabled("voice_enabled") and bool(voice_stem)
 
-        if not show_img and not show_txt and not play_snd:
-            return
+            if not show_img and not show_txt and not play_snd:
+                return
 
-        self._ensure_on_top()
+            self._ensure_on_top()
 
-        if self._type_ev:
-            self._type_ev.cancel()
-            self._type_ev = None
-        if self._hide_ev:
-            self._hide_ev.cancel()
-            self._hide_ev = None
+            if self._type_ev:
+                self._type_ev.cancel()
+                self._type_ev = None
+            if self._hide_ev:
+                self._hide_ev.cancel()
+                self._hide_ev = None
 
-        other_sprite.stop_gif()
-        Animation.cancel_all(other_sprite)
-        Animation.cancel_all(other_box)
-        other_sprite.opacity = 0
-        other_sprite.disabled = True
-        other_box.opacity = 0
-        other_box.disabled = True
+            for w in (sprite, other_sprite, box, other_box):
+                Animation.cancel_all(w)
 
-        self._active_sprite = sprite
-        self._active_box = box
-        self._full_text = text
-        self._char_index = 0
-        self.disabled = False
-
-        if show_img:
-            sprite.set_image(image_file)
-            sprite.disabled = False
-            sprite.animate_in()
-        else:
-            sprite.stop_gif()
-            sprite.opacity = 0
-            sprite.disabled = True
-
-        if show_txt:
-            box.line_label.text = ""
-            box.disabled = False
-            Animation.cancel_all(box)
-            Animation(opacity=1, d=0.18).start(box)
-            self._type_ev = Clock.schedule_interval(self._step_typewriter, 0.025)
-        else:
+            other_sprite.stop_gif()
+            other_sprite.opacity = 0
+            other_sprite.disabled = True
+            other_box.opacity = 0
+            other_box.disabled = True
             box.opacity = 0
             box.disabled = True
 
-        self._play_voice(voice_stem)
-        self._hide_ev = Clock.schedule_once(lambda *a: self.hide(), duration)
+            self._active_sprite = sprite
+            self._active_box = box if show_txt else None
+            self._full_text = text
+            self._char_index = 0
+            self.opacity = 1
+            self.disabled = False
+
+            if show_img:
+                sprite.set_image(image_file)
+                sprite.disabled = False
+                sprite.animate_in()
+            else:
+                sprite.stop_gif()
+                sprite.opacity = 0
+                sprite.disabled = True
+
+            if show_txt:
+                box.line_label.text = ""
+                box.disabled = False
+                Animation(opacity=1, d=0.18).start(box)
+                self._type_ev = Clock.schedule_interval(self._step_typewriter, 0.025)
+
+            if play_snd:
+                self._play_voice(voice_stem)
+
+            self._hide_ev = Clock.schedule_once(lambda *a: self.hide(), duration)
 
     def trigger_rei(self, event_key, **fmt):
         entry = REI_EVENTS.get(event_key)
@@ -565,4 +596,28 @@ class VNAssistantStage(FloatLayout):
 
     def hide(self):
         if self._type_ev:
-            self._type_ev.cancel
+            self._type_ev.cancel()
+            self._type_ev = None
+        if self._hide_ev:
+            self._hide_ev.cancel()
+            self._hide_ev = None
+
+        for w in (self.rei_sprite, self.alice_sprite, self.rei_box, self.alice_box):
+            Animation.cancel_all(w)
+
+        self.rei_sprite.stop_gif()
+        self.alice_sprite.stop_gif()
+
+        self.rei_sprite.opacity = 0
+        self.rei_sprite.disabled = True
+        self.alice_sprite.opacity = 0
+        self.alice_sprite.disabled = True
+        self.rei_box.opacity = 0
+        self.rei_box.disabled = True
+        self.alice_box.opacity = 0
+        self.alice_box.disabled = True
+
+        self._active_sprite = None
+        self._active_box = None
+        self.opacity = 0
+        self.disabled = True

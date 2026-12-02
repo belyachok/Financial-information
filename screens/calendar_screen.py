@@ -153,8 +153,6 @@ class CalendarScreen(MDScreen):
                 self._today_widget = week_row
             self.content.add_widget(MDBoxLayout(size_hint_y=None, height=dp(4)))
 
-        self.scroll_to_today()
-
     def _select_date(self, d):
         self.selected_date = d
         self._build_timeline()
