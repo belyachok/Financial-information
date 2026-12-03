@@ -14,6 +14,7 @@ import database as db
 from models import format_money, format_date_ru, BANK_NAMES
 from widgets.bank_icon import BankIcon
 from widgets.add_reminder_dialog import AddReminderDialog
+from kivy.clock import Clock
 
 
 class RemindersScreen(MDScreen):
@@ -60,7 +61,7 @@ class RemindersScreen(MDScreen):
     def _after_change(self):
         self.refresh()
         if self.on_data_changed:
-            self.on_data_changed()
+            Clock.schedule_once(lambda *a: self.on_data_changed(), 0)
 
     def _confirm_exact(self, rem):
         db.resolve_reminder_done(rem["id"], rem["amount"], create_tx=True)

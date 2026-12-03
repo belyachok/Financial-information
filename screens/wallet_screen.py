@@ -23,7 +23,7 @@ class WalletScreen(MDScreen):
         self.on_menu_open = on_menu_open
         self.on_alice_event = on_alice_event
         self.bank_filter = "all"
-        self.period_filter = "month"
+        self.period_filter = "all"
         self.tx_filter = "all"
         self.search_query = ""
         self._initialized = False
@@ -67,7 +67,7 @@ class WalletScreen(MDScreen):
         )
         filter_row.bind(minimum_width=filter_row.setter("width"))
 
-        self.period_btn = PillButton(text="Месяц", icon="calendar", on_release=self._open_period_menu)
+        self.period_btn = PillButton(text="Всё время", icon="calendar", on_release=self._open_period_menu)
         filter_row.add_widget(self.period_btn)
 
         self.bank_chips = {}
@@ -177,8 +177,11 @@ class WalletScreen(MDScreen):
             return
 
         for d_str, txs in grouped.items():
+            latest_time = next((t.get("created_time") for t in txs if t.get("created_time")), "")
+            date_heading = f"{format_date_ru(d_str)} • {latest_time}" if latest_time else format_date_ru(d_str)
+
             self.tx_list.add_widget(MDLabel(
-                text=format_date_ru(d_str),
+                text=date_heading,
                 bold=True, font_style="Subtitle2",
                 theme_text_color="Secondary",
                 size_hint_y=None, height=dp(32),

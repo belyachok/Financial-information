@@ -25,6 +25,7 @@ class CalendarScreen(MDScreen):
         self.occurrences_by_date = {}
         self.reminders_by_date = {}
         self._today_widget = None
+        self._day_cells = {}
 
         self.start_date = date.today() - timedelta(days=90)
         self.end_date = date.today() + timedelta(days=60)
@@ -59,6 +60,9 @@ class CalendarScreen(MDScreen):
         if self.on_menu_open:
             self.on_menu_open()
 
+    def refresh(self):
+        self._build_timeline()
+
     def _notify_changed(self):
         self._build_timeline()
         if self.on_data_changed:
@@ -71,9 +75,23 @@ class CalendarScreen(MDScreen):
 
         Clock.schedule_once(_do_scroll, 0.05)
 
+    def _set_cell_selected(self, d_iso, selected):
+        cell = self._day_cells.get(d_iso)
+        if cell is None:
+            return
+        if hasattr(cell, "set_selected"):
+            cell.set_selected(selected)
+        elif hasattr(cell, "is_selected"):
+            cell.is_selected = selected
+            if hasattr(cell, "_update_bg"):
+                cell._update_bg()
+            elif hasattr(cell, "_redraw"):
+                cell._redraw()
+
     def _build_timeline(self):
         self.content.clear_widgets()
         self._today_widget = None
+        self._day_cells = {}
 
         conn = db.sqlite3.connect(db.DB_PATH)
         db._ensure_tables(conn)
@@ -138,6 +156,7 @@ class CalendarScreen(MDScreen):
                     on_pick=lambda dt=current: self._select_date(dt),
                     size_hint_y=None, height=dp(56),
                 )
+                self._day_cells[d_iso] = cell
                 week_row.add_widget(cell, index=0)
 
                 current += timedelta(days=1)
@@ -154,11 +173,16 @@ class CalendarScreen(MDScreen):
             self.content.add_widget(MDBoxLayout(size_hint_y=None, height=dp(4)))
 
     def _select_date(self, d):
+        prev_iso = self.selected_date.isoformat() if self.selected_date else None
         self.selected_date = d
-        self._build_timeline()
-        d_iso = d.isoformat()
-        day_recs = self.occurrences_by_date.get(d_iso, [])
-        rem_count = self.reminders_by_date.get(d_iso, 0)
+        new_iso = d.isoformat()
+
+        if prev_iso and prev_iso != new_iso:
+            self._set_cell_selected(prev_iso, False)
+        self._set_cell_selected(new_iso, True)
+
+        day_recs = self.occurrences_by_date.get(new_iso, [])
+        rem_count = self.reminders_by_date.get(new_iso, 0)
 
         if day_recs or rem_count:
             self._open_day_actions_dialog(d, day_recs, rem_count)

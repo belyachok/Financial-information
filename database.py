@@ -1,9 +1,82 @@
 import calendar
 import sqlite3
+from datetime import datetime
 from datetime import date, timedelta
 
 DB_PATH = "wallet.db"
 
+def get_reminders_for_date(iso_date):
+    conn = sqlite3.connect(DB_PATH)
+    _ensure_tables(conn)
+    c = conn.cursor()
+    c.execute(
+        "SELECT id, due_date, amount, type, bank, comment, status, actual_amount "
+        "FROM reminders WHERE due_date=? ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, id DESC",
+        (iso_date,),
+    )
+    rows = c.fetchall()
+    conn.close()
+    return [
+        {
+            "id": r[0],
+            "due_date": r[1],
+            "amount": r[2],
+            "type": r[3],
+            "bank": r[4],
+            "comment": r[5],
+            "status": r[6],
+            "actual_amount": r[7],
+        }
+        for r in rows
+    ]
+
+def get_reminders_for_date(iso_date):
+    conn = sqlite3.connect(DB_PATH)
+    _ensure_tables(conn)
+    c = conn.cursor()
+    c.execute(
+        "SELECT id, due_date, amount, type, bank, comment, status, actual_amount "
+        "FROM reminders WHERE due_date=? ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, id DESC",
+        (iso_date,),
+    )
+    rows = c.fetchall()
+    conn.close()
+    return [
+        {
+            "id": r[0],
+            "due_date": r[1],
+            "amount": r[2],
+            "type": r[3],
+            "bank": r[4],
+            "comment": r[5],
+            "status": r[6],
+            "actual_amount": r[7],
+        }
+        for r in rows
+    ]
+
+
+def update_reminder(reminder_id, due_date, amount, ttype="expense", bank="vtb", comment=""):
+    conn = sqlite3.connect(DB_PATH)
+    _ensure_tables(conn)
+    c = conn.cursor()
+    c.execute(
+        "UPDATE reminders SET due_date=?, amount=?, type=?, bank=?, comment=? WHERE id=?",
+        (due_date, amount, ttype, bank, comment, reminder_id),
+    )
+    conn.commit()
+    conn.close()
+
+def update_reminder(reminder_id, due_date, amount, ttype="expense", bank="vtb", comment=""):
+    conn = sqlite3.connect(DB_PATH)
+    _ensure_tables(conn)
+    c = conn.cursor()
+    c.execute(
+        "UPDATE reminders SET due_date=?, amount=?, type=?, bank=?, comment=? WHERE id=?",
+        (due_date, amount, ttype, bank, comment, reminder_id),
+    )
+    conn.commit()
+    conn.close()
 
 def _ensure_tables(conn):
     c = conn.cursor()
@@ -22,6 +95,8 @@ def _ensure_tables(conn):
     cols = {row[1] for row in c.fetchall()}
     if "category" not in cols:
         c.execute("ALTER TABLE transactions ADD COLUMN category TEXT NOT NULL DEFAULT 'other'")
+    if "created_time" not in cols:
+        c.execute("ALTER TABLE transactions ADD COLUMN created_time TEXT NOT NULL DEFAULT ''")
 
     c.execute("""
         CREATE TABLE IF NOT EXISTS recurring_payments (
@@ -66,13 +141,15 @@ def init_db():
     conn.close()
 
 
-def add_transaction(d, amount, ttype, bank, comment="", category="other"):
+def add_transaction(d, amount, ttype, bank, comment="", category="other", created_time=None):
     conn = sqlite3.connect(DB_PATH)
     _ensure_tables(conn)
     c = conn.cursor()
+    t_str = created_time or datetime.now().strftime("%H:%M")
     c.execute(
-        "INSERT INTO transactions (date, amount, type, bank, comment, category) VALUES (?, ?, ?, ?, ?, ?)",
-        (d, amount, ttype, bank, comment, category or "other"),
+        "INSERT INTO transactions (date, amount, type, bank, comment, category, created_time) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (d, amount, ttype, bank, comment, category or "other", t_str),
     )
     conn.commit()
     conn.close()
@@ -506,7 +583,10 @@ def get_transactions_grouped(bank="all", period="month", tx_filter="all", search
     c = conn.cursor()
     start = _period_start(period)
 
-    query = "SELECT id, date, amount, type, bank, comment, category FROM transactions WHERE date >= ?"
+    query = (
+            "SELECT id, date, amount, type, bank, comment, category, created_time "
+            "FROM transactions WHERE date >= ?"
+        )
     params = [start]
 
     if bank != "all":
@@ -538,6 +618,7 @@ def get_transactions_grouped(bank="all", period="month", tx_filter="all", search
             "bank": r[4],
             "comment": r[5],
             "category": r[6] or "other",
+            "created_time": r[7] or "",
         })
     return grouped
 
@@ -573,6 +654,7 @@ def get_transactions_for_date(iso_date):
             "bank": r[4],
             "comment": r[5],
             "category": r[6] or "other",
+            "created_time": r[7] or "",
         }
         for r in rows
     ]

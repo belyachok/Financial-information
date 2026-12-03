@@ -29,7 +29,7 @@ class AddTransactionDialog:
         self.selected_date = base_date
         self.on_saved = on_saved
         self.on_alice_event = on_alice_event
-        self._type = tx["type"] if self.is_edit else "expense"
+        self._type = tx["type"] if self.is_edit else "income"
         self._bank = tx["bank"] if self.is_edit else "vtb"
         self._category = tx.get("category", "other") if self.is_edit else "other"
         self.dialog = None
@@ -69,27 +69,6 @@ class AddTransactionDialog:
         content.add_widget(self.comment_field)
 
         content.add_widget(MDLabel(
-            text="Категория", font_style="Caption", theme_text_color="Secondary",
-            size_hint_y=None, height=dp(16),
-        ))
-        cat_grid = MDGridLayout(
-            cols=4, spacing=dp(4), size_hint_y=None, height=dp(154),
-        )
-        self.cat_circles = {}
-        for key, label, icon, color in CATEGORIES:
-            c_widget = CategoryCircle(
-                key=key,
-                label=label,
-                icon=icon,
-                color=color,
-                on_pick=self._pick_category,
-                active=(key == self._category),
-            )
-            self.cat_circles[key] = c_widget
-            cat_grid.add_widget(c_widget)
-        content.add_widget(cat_grid)
-
-        content.add_widget(MDLabel(
             text="Тип", font_style="Caption", theme_text_color="Secondary",
             size_hint_y=None, height=dp(16),
         ))
@@ -103,6 +82,33 @@ class AddTransactionDialog:
             self.type_chips[key] = chip
             type_row.add_widget(chip)
         content.add_widget(type_row)
+
+        show_cats = (self._type == "expense")
+        self.cat_label = MDLabel(
+            text="Категория", font_style="Caption", theme_text_color="Secondary",
+            size_hint_y=None, height=dp(16) if show_cats else 0,
+            opacity=1 if show_cats else 0,
+        )
+        content.add_widget(self.cat_label)
+
+        self.cat_grid = MDGridLayout(
+            cols=4, spacing=dp(4), size_hint_y=None,
+            height=dp(154) if show_cats else 0,
+            opacity=1 if show_cats else 0,
+        )
+        self.cat_circles = {}
+        for key, label, icon, color in CATEGORIES:
+            c_widget = CategoryCircle(
+                key=key,
+                label=label,
+                icon=icon,
+                color=color,
+                on_pick=self._pick_category,
+                active=(key == self._category),
+            )
+            self.cat_circles[key] = c_widget
+            self.cat_grid.add_widget(c_widget)
+        content.add_widget(self.cat_grid)
 
         content.add_widget(MDLabel(
             text="Банк", font_style="Caption", theme_text_color="Secondary",
@@ -161,6 +167,20 @@ class AddTransactionDialog:
         self._type = key
         for k, c in self.type_chips.items():
             c.set_active(k == key)
+
+        is_expense = (key == "expense")
+        if not is_expense:
+            self._category = "other"
+            for k, w in self.cat_circles.items():
+                w.set_active(k == "other")
+
+        if hasattr(self, "cat_label"):
+            self.cat_label.opacity = 1 if is_expense else 0
+            self.cat_label.height = dp(16) if is_expense else 0
+        if hasattr(self, "cat_grid"):
+            self.cat_grid.opacity = 1 if is_expense else 0
+            self.cat_grid.height = dp(154) if is_expense else 0
+
         if key == "transfer":
             self.comment_field.hint_text = "Кому (например: Ивану)"
         else:
@@ -172,45 +192,47 @@ class AddTransactionDialog:
             c.set_active(k == key)
 
     def _save(self, *a):
-            try:
-                amount = float(self.amount_field.text.replace(",", ".").strip())
-                if amount <= 0:
-                    return
-            except ValueError:
+        try:
+            amount = float(self.amount_field.text.replace(",", ".").strip())
+            if amount <= 0:
                 return
+        except ValueError:
+            return
 
-            comment = self.comment_field.text.strip()
-            if self.is_edit:
-                db.update_transaction(
-                    self.tx["id"], self.selected_date, amount, self._type, self._bank, comment, self._category
-                )
-            else:
-                        db.add_transaction(
-                            self.selected_date, amount, self._type, self._bank, comment, self._category
-                        )
-                        if self._type in ("income", "expense"):
-                            app = MDApp.get_running_app()
-                            if app and hasattr(app, "play_operation_sound"):
-                                _, _, current_balance = db.get_balance("all", "all")
-                                app.play_operation_sound(
-                                    amount=amount,
-                                    tx_type=self._type,
-                                    balance=current_balance,
-                                )
+        comment = self.comment_field.text.strip()
+        final_category = self._category if self._type == "expense" else "other"
 
-                        if self._type == "income" and self.on_alice_event:
-                            app = MDApp.get_running_app()
-                            if app and hasattr(app, "op_sounds"):
-                                app.op_sounds.enqueue_after_current_sound(
-                                    lambda: self.on_alice_event("expense_added"),
-                                    fallback_delay=1.5,
-                                )
-                            else:
-                                self.on_alice_event("expense_added")
+        if self.is_edit:
+            db.update_transaction(
+                self.tx["id"], self.selected_date, amount, self._type, self._bank, comment, final_category
+            )
+        else:
+            db.add_transaction(
+                self.selected_date, amount, self._type, self._bank, comment, final_category
+            )
+            if self._type in ("income", "expense"):
+                app = MDApp.get_running_app()
+                if app and hasattr(app, "play_operation_sound"):
+                    _, _, current_balance = db.get_balance("all", "all")
+                    app.play_operation_sound(
+                        amount=amount,
+                        tx_type=self._type,
+                        balance=current_balance,
+                    )
 
-            self.dialog.dismiss()
-            if self.on_saved:
-                self.on_saved()
+            if self._type == "income" and self.on_alice_event:
+                app = MDApp.get_running_app()
+                if app and hasattr(app, "op_sounds"):
+                    app.op_sounds.enqueue_after_current_sound(
+                        lambda: self.on_alice_event("expense_added"),
+                        fallback_delay=1.5,
+                    )
+                else:
+                    self.on_alice_event("expense_added")
+
+        self.dialog.dismiss()
+        if self.on_saved:
+            self.on_saved()
 
     def _delete(self, *a):
         if self.is_edit:

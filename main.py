@@ -386,10 +386,13 @@ class WalletApp(MDApp):
         self._show_next_startup_prompt()
 
     def _on_any_data_changed(self):
+        Clock.schedule_once(lambda *a: self._flush_data_refresh(), 0)
+
+    def _flush_data_refresh(self):
         self.wallet_screen.refresh()
-        self.reminders_screen.refresh()
         self.charts_screen.refresh()
-        self.calendar_screen._build_timeline()
+        if hasattr(self.calendar_screen, "refresh"):
+            self.calendar_screen.refresh()
 
     def open_drawer(self):
         self.nav_drawer.set_state("open")
@@ -400,7 +403,6 @@ class WalletApp(MDApp):
             self.wallet_screen.refresh()
             self._trigger_rei("wallet_open")
         elif screen_name == "calendar":
-            self.calendar_screen._build_timeline()
             self.calendar_screen.scroll_to_today()
             self._trigger_rei("calendar_open")
         elif screen_name == "recurring":

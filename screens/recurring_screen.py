@@ -9,7 +9,7 @@ from kivymd.uix.toolbar import MDTopAppBar
 from kivymd.uix.button import MDFloatingActionButton, MDIconButton, MDFlatButton, MDRaisedButton
 from kivymd.uix.dialog import MDDialog
 from kivymd.uix.textfield import MDTextField
-from kivymd.uix.selectioncontrol import MDSwitch
+from screens.settings_screen import ToggleSwitch
 from kivymd.uix.pickers import MDDatePicker
 
 import database as db
@@ -245,14 +245,6 @@ class RecurringScreen(MDScreen):
                 bold=True, halign="right", valign="middle",
                 size_hint_x=None, width=dp(96),
             ))
-
-            sw = MDSwitch(
-                active=rec["active"],
-                size_hint=(None, None), size=(dp(44), dp(32)),
-                pos_hint={"center_y": 0.5},
-            )
-            sw.bind(active=lambda inst, val, rid=rec["id"]: self._on_toggle(rid, val))
-            card.add_widget(sw)
 
             del_btn = MDIconButton(
                 icon="trash-can-outline",
