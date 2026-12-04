@@ -1,0 +1,20 @@
+[app]
+title = Wallet VN
+package.name = walletvn
+package.domain = org.vlad.walletvn
+source.include_exts = py,png,jpg,jpeg,webp,gif,kv,json,db,ogg,mp3,wav
+source.include_patterns = assets/*,assets/characters/*,assets/audio/*,screens/*,widgets/*
+version = 0.1
+requirements = python3,kivy,kivymd==1.2.0,pillow,sdl2_ttf,sdl2_image,sdl2_mixer
+orientation = portrait
+fullscreen = 0
+android.permissions = POST_NOTIFICATIONS
+android.api = 33
+android.minapi = 21
+android.ndk = 25b
+android.accept_sdk_license = True
+android.archs = arm64-v8a
+
+[buildozer]
+log_level = 2
+warn_on_root = 1
