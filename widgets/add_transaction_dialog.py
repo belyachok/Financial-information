@@ -1,5 +1,6 @@
 from datetime import date
 from kivy.metrics import dp
+from kivy.clock import Clock
 from kivymd.app import MDApp
 from kivymd.uix.dialog import MDDialog
 from kivymd.uix.textfield import MDTextField
@@ -13,6 +14,7 @@ import database as db
 from models import format_date_ru, CATEGORIES
 from widgets.chip import Chip
 from widgets.category_circle import CategoryCircle
+from kivy.core.window import Window
 
 CATEGORY_TO_ALICE_EVENT = {
     "gaming": "cat_gaming",
@@ -20,6 +22,9 @@ CATEGORY_TO_ALICE_EVENT = {
     "entertainment": "cat_entertainment",
 }
 
+CAT_GRID_HEIGHT = dp(176)
+CAT_LABEL_HEIGHT = dp(20)
+BASE_CONTENT_HEIGHT = dp(325)
 
 class AddTransactionDialog:
     def __init__(self, initial_date=None, on_saved=None, tx=None, on_alice_event=None):
@@ -34,10 +39,9 @@ class AddTransactionDialog:
         self._category = tx.get("category", "other") if self.is_edit else "other"
         self.dialog = None
 
-    def open(self):
         content = MDBoxLayout(
             orientation="vertical", spacing=dp(8),
-            padding=dp(6), size_hint_y=None, height=dp(500),
+            padding=dp(6), size_hint_y=None, height=dp(320),
         )
 
         date_row = MDBoxLayout(size_hint_y=None, height=dp(36), spacing=dp(4))
@@ -137,12 +141,54 @@ class AddTransactionDialog:
         buttons.append(MDRaisedButton(text="Сохранить", on_release=self._save))
 
         self.dialog = MDDialog(
-            title="Редактировать операцию" if self.is_edit else "Новая операция",
+            title="Новая операция",
             type="custom",
             content_cls=content,
             buttons=buttons,
         )
+        self.content_layout = content
+        self._type_row = type_row
+        self._cat_widgets = [w for w in (self.cat_label, self.cat_grid) if w is not None]
+        self._sync_category_visibility()
         self.dialog.open()
+
+    CAT_EXPANDED_HEIGHT = dp(178)
+
+    def _sync_category_visibility(self):
+        show_cats = (self._type == "expense")
+        if not getattr(self, "content_layout", None):
+            return
+
+        for w in getattr(self, "_cat_widgets", []):
+            if w.parent is self.content_layout:
+                self.content_layout.remove_widget(w)
+
+        if show_cats and getattr(self, "_type_row", None) in self.content_layout.children:
+            # В вертикальном BoxLayout children идут снизу вверх:
+            # индекс перед _type_row — это позиция ровно под блоком "Тип"
+            insert_idx = self.content_layout.children.index(self._type_row)
+            for w in reversed(getattr(self, "_cat_widgets", [])):
+                w.opacity = 1
+                w.disabled = False
+                w.size_hint_y = None
+                w.height = dp(16) if w is self.cat_label else dp(154)
+                self.content_layout.add_widget(w, index=insert_idx)
+
+        content_h = dp(500) if show_cats else dp(320)
+        self.content_layout.size_hint_y = None
+        self.content_layout.height = content_h
+
+        if getattr(self, "dialog", None) is not None:
+            def _apply_dialog_size(*_dt):
+                if not self.dialog:
+                    return
+                self.dialog.size_hint_y = None
+                self.dialog.height = min(Window.height * 0.92, content_h + dp(135))
+                if hasattr(self.dialog, "_spacer_top"):
+                    self.dialog._spacer_top.height = 0
+                self.content_layout.do_layout()
+
+            Clock.schedule_once(_apply_dialog_size, 0)
 
     def _show_date_picker(self, *args):
         d = date.fromisoformat(self.selected_date)
@@ -165,26 +211,11 @@ class AddTransactionDialog:
 
     def _pick_type(self, key):
         self._type = key
-        for k, c in self.type_chips.items():
-            c.set_active(k == key)
-
-        is_expense = (key == "expense")
-        if not is_expense:
-            self._category = "other"
-            for k, w in self.cat_circles.items():
-                w.set_active(k == "other")
-
-        if hasattr(self, "cat_label"):
-            self.cat_label.opacity = 1 if is_expense else 0
-            self.cat_label.height = dp(16) if is_expense else 0
-        if hasattr(self, "cat_grid"):
-            self.cat_grid.opacity = 1 if is_expense else 0
-            self.cat_grid.height = dp(154) if is_expense else 0
-
-        if key == "transfer":
-            self.comment_field.hint_text = "Кому (например: Ивану)"
-        else:
-            self.comment_field.hint_text = "Комментарий (что/откуда/почему)"
+        for k, chip in self.type_chips.items():
+            chip.active = (k == key)
+        if hasattr(self, "comment_field") and self.comment_field is not None:
+            self.comment_field.hint_text = "Кому (например: Ивану)" if self._type == "transfer" else "Комментарий (что/откуда/почему)"
+        self._sync_category_visibility()
 
     def _pick_bank(self, key):
         self._bank = key
